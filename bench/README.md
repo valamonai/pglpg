@@ -292,3 +292,7 @@ small reference fixtures are fully observed. The reference uses sequential
 snapshots on immutable synthetic data. The neighborhood's concurrent-write
 spec separately verifies the single-snapshot guarantee. These measurements
 support SQL review and supply no new CI latency threshold.
+
+## Companion graph workload
+
+The [optional graph baseline](companions/README.md) measures statement lookups, evidence traversal, two-hop neighborhoods and committed source revisions. Run it separately from the CI gate.

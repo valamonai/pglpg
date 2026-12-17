@@ -4,6 +4,8 @@ Use this optional workload to compare ways of representing statements and their 
 
 This experiment runs independently of the library's CI benchmark. It uses only synthetic data and the public graph API for timed operations. It adds no runtime dependency or new library API.
 
+See the [accepted-fact and transactional import comparison](k12/README.md) for complete resolution discovery, bounded two-hop checks and measurements with the public Knowledge API.
+
 ## Run
 
 Use PostgreSQL 18 or later, Ruby 4 and a local PostgreSQL socket in `/tmp`. The database must have no tables. The driver checks its name, connection, durability settings and emptiness. Each run commits fixture data and new revisions. Choose a fresh name for each run.

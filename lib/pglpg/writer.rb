@@ -28,6 +28,20 @@ module Pglpg
     end
 
     def insert_node(type, properties: {}, attrs: {})
+      sql = new_sql
+      compile_node(sql, type:, properties:, attrs:)
+      ref(:node, write(sql))
+    end
+
+    def insert_nodes(rows)
+      insert_batch(:node, rows) { |sql, row| compile_node(sql, **row) }
+    end
+
+    def insert_edges(rows)
+      insert_batch(:edge, rows) { |sql, row| compile_edge(sql, **row) }
+    end
+
+    private def compile_node(sql, type:, properties: {}, attrs: {})
       node_type = concrete_node_type!(type)
       props = prepare_key(node_type, properties)
       key = node_type.key
@@ -41,10 +55,8 @@ module Pglpg
         raise WriteRejected unless allowed.respond_to?(:call) && allowed.call(request) == true
       end
 
-      sql = new_sql
       insert_node_values(sql, node_type, json, cols)
       sql << " RETURNING id"
-      ref(:node, write(sql))
     end
 
     def update_node(ref, properties: {}, attrs: {})
@@ -118,12 +130,18 @@ module Pglpg
     end
 
     def insert_edge(type, from:, to:, properties: {}, attrs: {}, valid_from: Temporal::OMITTED, valid_to: Temporal::OMITTED)
+      sql = new_sql
+      compile_edge(sql, type:, from:, to:, properties:, attrs:, valid_from:, valid_to:)
+      ref(:edge, write(sql))
+    end
+
+    private def compile_edge(sql, type:, from:, to:, properties: {}, attrs: {}, valid_from: Temporal::OMITTED, valid_to: Temporal::OMITTED)
       edge_type = @graph.type.edge_type!(type)
       if edge_type.unique_tuple? && !@trusted
         raise ArgumentError, "#{edge_type.name} is unique per pair or property tuple; write it through the trusted writer"
       end
 
-      write_edge(:insert_edge, edge_type, from, to, properties, attrs, valid_from, valid_to)
+      compile_edge_write(sql, :insert_edge, edge_type, from, to, properties, attrs, valid_from, valid_to)
     end
 
     # Trusted only. A declared edge key takes precedence as conflict arbiter;
@@ -144,7 +162,9 @@ module Pglpg
         raise ArgumentError, "#{edge_type.name} has no property key" unless key.nil?
         raise ArgumentError, "#{edge_type.name} is not unique; use insert_edge" unless edge_type.unique_tuple?
       end
-      write_edge(:upsert_edge, edge_type, from, to, properties, attrs, valid_from, valid_to, key:)
+      sql = new_sql
+      compile_edge_write(sql, :upsert_edge, edge_type, from, to, properties, attrs, valid_from, valid_to, key:)
+      ref(:edge, write(sql))
     end
 
     def update_edge(ref, properties: {}, attrs: {}, valid_from: Temporal::OMITTED, valid_to: Temporal::OMITTED)
@@ -188,7 +208,7 @@ module Pglpg
 
     private
 
-    def write_edge(operation, edge_type, from, to, properties, attrs, valid_from, valid_to, key: nil)
+    def compile_edge_write(sql, operation, edge_type, from, to, properties, attrs, valid_from, valid_to, key: nil)
       validity = Temporal.bounds(edge_type, valid_from, valid_to, required: true)
       @graph.check_ref!(from, :node)
       @graph.check_ref!(to, :node)
@@ -207,7 +227,6 @@ module Pglpg
       cols += validity_columns(edge_type.temporal? ? { valid_from: nil, valid_to: nil }.merge(validity) : {})
       request = authorize!(operation, edge_type.name, from:, to:, key:, properties: props, attrs:, validity:)
 
-      sql = new_sql
       sql << "INSERT INTO " << table(@graph.edges_table) << " AS tgt (type, source_id, target_id, properties"
       cols.each { |c, _| sql << ", " << ident(c.name) }
       sql << ") SELECT "
@@ -254,7 +273,6 @@ module Pglpg
         existing_row(sql, :edge, request)
       end
       sql << " RETURNING id"
-      ref(:edge, write(sql))
     end
 
     def prepare_key(type, properties)
@@ -385,15 +403,35 @@ module Pglpg
 
     # Runs a write in a savepoint, so a refusal never aborts the caller's
     # transaction. Zero rows means the statement's own checks refused it.
-    def write(sql)
-      id = @graph.with_connection do |c|
+    # Each guarded insert returns one id or none. Scalar subqueries preserve
+    # input order and turn a filtered endpoint into NULL, aborting the savepoint.
+    def insert_batch(kind, rows)
+      raise ArgumentError, "expected an array of at most 100 rows" unless rows.is_a?(Array) && rows.size <= 100
+      return [] if rows.empty?
+
+      sql = new_sql << "WITH "
+      columns = rows.map.with_index do |row, i|
+        sql << ", " unless i.zero?
+        sql << "insert_#{i} AS ("
+        yield sql, row
+        sql << ")"
+        "(SELECT id FROM insert_#{i})"
+      end
+      sql << " SELECT " << columns.join(", ")
+      write_ids(sql, rows.size).map { |id| ref(kind, id) }
+    end
+
+    def write(sql) = write_ids(sql, 1).first
+
+    def write_ids(sql, count)
+      @graph.with_connection do |c|
         c.transaction(requires_new: true) do
-          c.exec_query(sql.to_s, "Pglpg", sql.binds).rows.first&.first
+          ids = c.exec_query(sql.to_s, "Pglpg", sql.binds).rows.first
+          raise WriteRejected unless ids && ids.size == count && ids.none?(&:nil?)
+
+          ids.map(&:to_i)
         end
       end
-      raise WriteRejected if id.nil?
-
-      id.to_i
     rescue ActiveRecord::StatementInvalid => e
       case e.cause
       when PG::UniqueViolation, PG::ForeignKeyViolation, PG::RestrictViolation then raise WriteRejected, cause: nil

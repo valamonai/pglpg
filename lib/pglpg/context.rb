@@ -81,6 +81,9 @@ module Pglpg
       NeighborhoodQuery.new(self, from:, via:, max_depth:, max_nodes:, max_edges:, direction:, deadline:).call
     end
 
+    def insert_nodes(rows) = writer.insert_nodes(rows)
+    def insert_edges(rows) = writer.insert_edges(rows)
+
     def insert_node(type, properties: {}, attrs: {}) = writer.insert_node(type, properties:, attrs:)
 
     def update_node(ref, properties: {}, attrs: {}) = writer.update_node(ref, properties:, attrs:)

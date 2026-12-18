@@ -179,6 +179,17 @@ p = w.upsert_node(:Person, key: { uid: "PER-12" }, properties: { name: "Bob" }, 
 w.upsert_edge(:WORKS_ON, from: p, to: project, properties: { role: "lead" }, attrs: { classification: 1 })
 ```
 
+Use `insert_nodes` and `insert_edges` on a context or trusted writer for batches of up to 100 rows. Each call executes one SQL command and returns references in input order. An empty batch returns an empty array. Each row uses the corresponding single insert's validation, authorization, keys and endpoint checks. A rejected row rolls back the entire call. Use an outer transaction to make several calls atomic. PostgreSQL does not guarantee trigger execution order between sibling inserts.
+
+```ruby
+people = g.insert_nodes(%w[Ada Lin Sam].map do |name|
+  { type: :Person, properties: { name: name }, attrs: { classification: 1 } }
+end)
+g.insert_edges(people.each_cons(2).map do |from, to|
+  { type: :KNOWS, from: from, to: to, attrs: { classification: 1 } }
+end)
+```
+
 A refused write raises `Pglpg::WriteRejected` with no Ref and no row data,
 whether the target is hidden, missing or not allowed. Writes run in a
 savepoint, so a refusal never aborts your transaction.

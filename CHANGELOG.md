@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0 (2026-12-18)
+
+Add `insert_nodes` and `insert_edges` on contexts and trusted writers. Each call accepts up to 100 rows, runs one SQL command and returns references in input order. Existing authorization and validation apply to every row. A rejected row rolls back the entire call.
+
+The companion benchmark suite now covers graph traversal and import. No schema migration is required.
+
 ## 0.5.0 (2026-11-05)
 
 ### Added
